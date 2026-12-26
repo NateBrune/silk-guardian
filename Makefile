@@ -14,10 +14,12 @@ install:
 	make -C $(KERNELDIR) M=$(PWD) modules_install
 	/sbin/depmod -a $(KERNELVER)
 
-# Userspace test for the Thunderbolt uevent filter: no kernel build and
-# no hardware needed (see tests/ and THUNDERBOLT-DETECTION.md section 6).
+# Userspace tests for the Thunderbolt uevent filter and the monitor's
+# liveness/self-exit logic: no kernel build and no hardware needed (see
+# tests/ and THUNDERBOLT-DETECTION.md section 6).
 test:
 	sh tests/run_uevent_parse.sh
+	sh tests/run_liveness.sh
 
 monitor: silk-tb-monitor.c silk-tb-monitor.h
 	$(CC) -Wall -Wextra -Werror -O2 -o silk-tb-monitor silk-tb-monitor.c
