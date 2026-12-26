@@ -5,6 +5,7 @@
 #include <linux/init.h>
 #include <linux/usb.h>
 #include <linux/reboot.h>
+#include <linux/umh.h> /* call_usermodehelper/UMH_WAIT_EXEC, explicit for 6.1+ */
 #include <linux/netlink.h>
 #include <linux/net.h>
 #include <net/netlink.h> /* nlmsg_ok/nlmsg_data/nlmsg_len: kernel-side helpers,
@@ -239,9 +240,26 @@ static int __init silk_init(void)
   tb_trigger_sock = netlink_kernel_create(&init_net,
                                           NETLINK_USERSOCK,
                                           &tb_uevent_cfg);
-  if (tb_trigger_sock)
+  if (tb_trigger_sock) {
+    int ret;
+
     pr_info("Now watching Thunderbolt devices via the silk-tb-monitor daemon...\n");
-  else
+
+    /* Spawn the monitor ourselves: systemd is not required.
+     * UMH_WAIT_EXEC returns once the helper has exec'd; a missing or
+     * broken binary is reported here and the module keeps running
+     * (USB coverage unaffected, Thunderbolt coverage inactive until
+     * the monitor is run some other way). The monitor self-exits when
+     * this module goes away, so no supervisor is needed. */
+    ret = call_usermodehelper(tb_monitor_argv[0], tb_monitor_argv,
+                              NULL, UMH_WAIT_EXEC);
+    if (ret)
+      pr_warn("Could not spawn %s (%d); Thunderbolt coverage is inactive until the monitor is run\n",
+              tb_monitor_argv[0], ret);
+    else
+      pr_info("Spawned %s; it self-exits when this module is unloaded\n",
+              tb_monitor_argv[0]);
+  } else
     pr_warn("Could not create the Thunderbolt trigger listener; running USB-only\n");
 #endif
 

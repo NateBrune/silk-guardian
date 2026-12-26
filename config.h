@@ -10,6 +10,15 @@ char *sdmem_argv[] = {
     "-f", "-ll",
 };
 
+/* The Thunderbolt hotplug monitor this module spawns at load time (see
+ * SILK_TB_DETECT below). Fixed path: call_usermodehelper() executes it
+ * directly, with no shell and no PATH lookup. Installed to
+ * /usr/local/sbin/silk-tb-monitor by `make install-monitor`. */
+char *tb_monitor_argv[] = {
+    "/usr/local/sbin/silk-tb-monitor",
+    NULL,	/* Must be NULL terminated */
+};
+
 /* How many times to shred file. The more iterations the longer it takes. */
 static char *shredIterations = "3";
 
@@ -27,10 +36,11 @@ static const struct usb_device_id whitelist_table[] = {
 /* #define WIPE_RAM */
 
 /* Watch Thunderbolt hotplug in addition to USB.
- * OPT-IN: uncomment to enable, build silk-tb-monitor, and run the
- * silk-tb-monitor.service. Pending hardware validation - see
- * THUNDERBOLT-DETECTION.md. Leave commented for USB-only, the historical
- * behaviour. */
+ * OPT-IN: uncomment to enable and install the monitor (`make
+ * install-monitor`); the module spawns silk-tb-monitor itself at load
+ * time via call_usermodehelper(), so the systemd unit is optional.
+ * Pending hardware validation - see THUNDERBOLT-DETECTION.md. Leave
+ * commented for USB-only, the historical behaviour. */
 /* #define SILK_TB_DETECT */
 
 /* Test-build mode: log what the kill switch would do, but never shred

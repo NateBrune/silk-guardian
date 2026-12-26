@@ -79,11 +79,15 @@ lsmod | grep silk
 - Ability to whitelist USB devices ![](http://www.gia.edu/img/sprites/icon-green-check.png)
 - Remove files before shutdown ![](http://www.gia.edu/img/sprites/icon-green-check.png)
 - Remove userspace dependancy upon shutdown ![](http://www.gia.edu/img/sprites/icon-green-check.png)
-- Thunderbolt hotplug detection — implemented on this branch with a privileged userspace uevent monitor, **opt-in** via `SILK_TB_DETECT` in `config.h`, pending hardware validation; see THUNDERBOLT-DETECTION.md
+- Thunderbolt hotplug detection — implemented on this branch with a privileged userspace uevent monitor that the module spawns at load time (systemd optional), **opt-in** via `SILK_TB_DETECT` in `config.h`, pending hardware validation; see THUNDERBOLT-DETECTION.md  ![](http://www.gia.edu/img/sprites/icon-green-check.png)
+- Validate Thunderbolt detection with hardware.
+- Thunderbolt device allowlist?
 
-One more to go - anyone got a Thunderbolt device?
+Next up - empirical TB validation - anyone got a Thunderbolt device?
 
 ### Change Log
+2.2 - With `SILK_TB_DETECT`, the module now spawns `silk-tb-monitor` itself via `call_usermodehelper()` (systemd optional); the monitor probes the module and self-exits once the module has been seen and then stays unreachable — no orphaned processes after unload.
+
 2.1 - Thunderbolt hotplug detection via a userspace kobject-uevent monitor and a private netlink trigger — opt-in (`SILK_TB_DETECT`), pending hardware validation (see THUNDERBOLT-DETECTION.md); DKMS package version bumped to 1.1.
 
 2.0 - Updated to use notifier interface.
