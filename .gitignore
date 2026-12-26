@@ -1,6 +1,7 @@
 .*
 *.cmd
 *.ko
+silk-tb-monitor
 *.mod.c
 modules.order
 Module.symvers

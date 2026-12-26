@@ -25,3 +25,15 @@ static const struct usb_device_id whitelist_table[] = {
 
 /* Uncomment to wipe ram upon shutdown with sdmem */
 /* #define WIPE_RAM */
+
+/* Watch Thunderbolt hotplug in addition to USB.
+ * OPT-IN: uncomment to enable, build silk-tb-monitor, and run the
+ * silk-tb-monitor.service. Pending hardware validation - see
+ * THUNDERBOLT-DETECTION.md. Leave commented for USB-only, the historical
+ * behaviour. */
+/* #define SILK_TB_DETECT */
+
+/* Test-build mode: log what the kill switch would do, but never shred
+ * or power off, and never latch (so every event is observable).
+ * Uncomment for hardware testing; leave commented for real use. */
+/* #define SILK_DRY_RUN */

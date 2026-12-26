@@ -5,18 +5,51 @@
 #include <linux/init.h>
 #include <linux/usb.h>
 #include <linux/reboot.h>
+#include <linux/netlink.h>
+#include <linux/net.h>
+#include <net/netlink.h> /* nlmsg_ok/nlmsg_data/nlmsg_len: kernel-side helpers,
+			  * not declared by the <linux/netlink.h> uapi header */
+#include <net/net_namespace.h> /* init_net: 6.1.0-54 headers do not pull it in transitively */
+#include <linux/capability.h>
+#include <linux/string.h>
+#include <linux/workqueue.h>
+#include <linux/atomic.h>
 #include "config.h"
+#include "silk-tb-monitor.h"
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Greg Kroah-Hartman and Nate Brune");
 MODULE_DESCRIPTION("A module that protects you from having a terrible horrible no good very bad day.");
 
-static void panic_time(struct usb_device *usb)
+/*
+ * The kill switch: shred the configured files, (optionally) wipe RAM,
+ * and power off. Shared by the USB notifier path and the Thunderbolt
+ * uevent path below.
+ *
+ * Fires at most once per module load: the atomic latch stops a device
+ * that raises both a USB and a Thunderbolt event (a dock, say) from
+ * starting the sequence twice. DRY_RUN builds deliberately do not latch,
+ * so every event can be observed while testing.
+ */
+static atomic_t kill_switch_fired;
+
+static void silk_kill_switch(const char *source)
 {
   int i;
-  struct device *dev;
 
-  pr_info("shredding...\n");
+#ifdef SILK_DRY_RUN
+  /* Test build: report what would happen, take no destructive action. */
+  pr_info("DRY RUN: kill switch would fire (%s); not shredding or powering off\n",
+	  source);
+  return;
+#endif
+
+  if (atomic_cmpxchg(&kill_switch_fired, 0, 1) != 0) {
+    pr_info("kill switch already fired; ignoring %s event\n", source);
+    return;
+  }
+
+  pr_info("kill switch triggered (%s): shredding...\n", source);
   for (i = 0; remove_files[i] != NULL; ++i) {
     char *shred_argv[] = {
       "/usr/bin/shred",
@@ -35,15 +68,25 @@ static void panic_time(struct usb_device *usb)
     call_usermodehelper(sdmem_argv[0], sdmem_argv, NULL, UMH_WAIT_EXEC);
   #endif
 
-  for (dev = &usb->dev; dev; dev = dev->parent)
-    mutex_unlock(&dev->mutex);
   printk("Syncing & powering off.\n");
-  
+
   #ifdef USE_ORDERLY_SHUTDOWN
     orderly_poweroff(true);
   #else
     kernel_power_off();
   #endif
+}
+
+static void panic_time(struct usb_device *usb)
+{
+  struct device *dev;
+
+  /* The USB notifier runs with the device's (and its ancestors') mutexes
+   * held; drop them before the slow shred/power-off sequence. */
+  for (dev = &usb->dev; dev; dev = dev->parent)
+    mutex_unlock(&dev->mutex);
+
+  silk_kill_switch("USB hotplug");
 }
 
 /*
@@ -131,8 +174,77 @@ static struct notifier_block usb_notify = {
   .notifier_call = notify,
 };
 
+/*
+ * Thunderbolt hotplug detection.
+ *
+ * The Thunderbolt core has no generic in-module event API and the kernel
+ * already owns the NETLINK_KOBJECT_UEVENT socket. A privileged companion
+ * daemon observes that userspace multicast protocol and sends a private
+ * NETLINK_USERSOCK trigger to this module. The trigger is authenticated
+ * with CAP_SYS_ADMIN and contains an exact fixed payload.
+ *
+ * The netlink input callback may run in atomic context, so it only validates
+ * the trigger and queues work; the kill switch runs from a workqueue in
+ * process context.
+ *
+ * Limitation (v1): the compile-time whitelist does not apply here -
+ * Thunderbolt devices have no usb_device_id, and which uevent fields
+ * identify a device still needs to be captured empirically (see the
+ * Hardware validation section of THUNDERBOLT-DETECTION.md). Until then, every
+ * Thunderbolt add/remove event fires the kill switch.
+ */
+#ifdef SILK_TB_DETECT
+
+static struct work_struct tb_hotplug_work;
+static struct sock *tb_trigger_sock;
+
+static void tb_hotplug_work_func(struct work_struct *work)
+{
+  silk_kill_switch("Thunderbolt hotplug");
+}
+
+static void tb_trigger_input(struct sk_buff *skb)
+{
+  struct nlmsghdr *nlh;
+  size_t payload_len;
+
+  if (!netlink_capable(skb, CAP_SYS_ADMIN)) {
+    pr_warn("Rejected unauthorized Thunderbolt hotplug trigger\n");
+    return;
+  }
+
+  nlh = nlmsg_hdr(skb);
+  if (!nlmsg_ok(nlh, skb->len))
+    return;
+
+  payload_len = nlmsg_len(nlh);
+  if (payload_len != SILK_TB_TRIGGER_LEN ||
+      memcmp(nlmsg_data(nlh), SILK_TB_TRIGGER, SILK_TB_TRIGGER_LEN) != 0)
+    return;
+
+  pr_info("Thunderbolt device add/remove uevent received\n");
+  schedule_work(&tb_hotplug_work);
+}
+
+static struct netlink_kernel_cfg tb_uevent_cfg = {
+  .input = tb_trigger_input,
+};
+
+#endif /* SILK_TB_DETECT */
+
 static int __init silk_init(void)
 {
+#ifdef SILK_TB_DETECT
+  INIT_WORK(&tb_hotplug_work, tb_hotplug_work_func);
+  tb_trigger_sock = netlink_kernel_create(&init_net,
+                                          NETLINK_USERSOCK,
+                                          &tb_uevent_cfg);
+  if (tb_trigger_sock)
+    pr_info("Now watching Thunderbolt devices via the silk-tb-monitor daemon...\n");
+  else
+    pr_warn("Could not create the Thunderbolt trigger listener; running USB-only\n");
+#endif
+
   usb_register_notify(&usb_notify);
   pr_info("Now watching USB devices...\n");
   return 0;
@@ -143,5 +255,14 @@ static void __exit silk_exit(void)
 {
   usb_unregister_notify(&usb_notify);
   pr_info("No longer watching USB devices.\n");
+
+#ifdef SILK_TB_DETECT
+  if (tb_trigger_sock) {
+    netlink_kernel_release(tb_trigger_sock);
+    tb_trigger_sock = NULL;
+  }
+  cancel_work_sync(&tb_hotplug_work);
+  pr_info("No longer watching Thunderbolt devices.\n");
+#endif
 }
 module_exit(silk_exit);
