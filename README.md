@@ -4,12 +4,17 @@ Silk Guardian is an anti-forensic LKM kill-switch that waits for a change on you
  Inspired by [usbkill](https://github.com/hephaest0s/usbkill). 
  I remade this project as a Linux kernel driver for fun and to learn. Many people have contributed since, and I thank them.
 
-To run:
+To run (manual / one-off):
 
 ```shell
 make
 sudo insmod silk.ko
 ```
+
+> **Note**: the manual steps above are for trying silk-guardian out.
+> The recommended, persistent deployment is via DKMS (next section):
+> it rebuilds and reinstalls the module across kernel updates, and with
+> a `/etc/modules-load.d/` entry it is active from boot.
 
 You will need to have the `linux-headers` package installed. If you haven't:
 
@@ -39,20 +44,20 @@ To manage the `silk` module with DKMS install the package first:
 sudo apt install dkms
 ```
 
-Then clone the repository at `/usr/src` and name the directory `silk-guardian-1.0`:
+Then clone the repository at `/usr/src` and name the directory `silk-guardian-1.1`:
 
 ```shell
 cd /usr/src
-sudo git clone https://github.com/NateBrune/silk-guardian silk-guardian-1.0
+sudo git clone https://github.com/NateBrune/silk-guardian silk-guardian-1.1
 ```
 
 Then register Silk Guardian as a DKMS module and write `silk` to any file inside `/etc/modules-load.d/`
 so that the module automatically loads on startup.
 
 ```shell
-sudo dkms add silk-guardian/1.0
-sudo dkms build silk-guardian/1.0
-sudo dkms install silk-guardian/1.0
+sudo dkms add silk-guardian/1.1
+sudo dkms build silk-guardian/1.1
+sudo dkms install silk-guardian/1.1
 echo "silk" | sudo tee /etc/modules-load.d/silk-guardian.conf
 ```
 
@@ -74,10 +79,17 @@ lsmod | grep silk
 - Ability to whitelist USB devices ![](http://www.gia.edu/img/sprites/icon-green-check.png)
 - Remove files before shutdown ![](http://www.gia.edu/img/sprites/icon-green-check.png)
 - Remove userspace dependancy upon shutdown ![](http://www.gia.edu/img/sprites/icon-green-check.png)
+- Thunderbolt hotplug detection — implemented on this branch with a privileged userspace uevent monitor that the module spawns at load time (systemd optional), **opt-in** via `SILK_TB_DETECT` in `config.h`, pending hardware validation; see THUNDERBOLT-DETECTION.md  ![](http://www.gia.edu/img/sprites/icon-green-check.png)
+- Validate Thunderbolt detection with hardware.
+- Thunderbolt device allowlist?
 
-More like... to-done. Way to go community you did it!
+Next up - empirical TB validation - anyone got a Thunderbolt device?
 
 ### Change Log
+2.2 - With `SILK_TB_DETECT`, the module now spawns `silk-tb-monitor` itself via `call_usermodehelper()` (systemd optional); the monitor probes the module and self-exits once the module has been seen and then stays unreachable — no orphaned processes after unload.
+
+2.1 - Thunderbolt hotplug detection via a userspace kobject-uevent monitor and a private netlink trigger — opt-in (`SILK_TB_DETECT`), pending hardware validation (see THUNDERBOLT-DETECTION.md); DKMS package version bumped to 1.1.
+
 2.0 - Updated to use notifier interface.
 
 1.5 - Updated to use shred and remove files on shutdown

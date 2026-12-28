@@ -1,0 +1,12 @@
+[Unit]
+Description=Silk Guardian Thunderbolt uevent monitor
+Documentation=https://github.com/NateBrune/silk-guardian
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/silk-tb-monitor
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
